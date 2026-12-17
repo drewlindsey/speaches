@@ -1,5 +1,5 @@
-# Fork-only: builds the CPU image this fork deploys and pushes it to this repository's own
-# GHCR package. Upstream's docker-build-and-push.yaml pushes to ghcr.io/speaches-ai and needs
+# Fork-only: builds the CPU and CUDA images this fork deploys and pushes them to this repository's
+# own GHCR package. Upstream's docker-build-and-push.yaml pushes to ghcr.io/speaches-ai and needs
 # larger runners, so it can't run here. Don't cherry-pick this file upstream.
 name: fork-image
 on:
@@ -28,7 +28,16 @@ env:
   # pull requests only check that the image builds; pushes to master publish it
   PUSH: ${{ github.event_name != 'pull_request' }}
 jobs:
-  cpu:
+  image:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - flavor: cpu
+            base-image: ubuntu:24.04
+          # the CUDA and cuDNN of upstream's `-cuda-12.6.3` images
+          - flavor: cuda-12.6.3
+            base-image: nvidia/cuda:12.6.3-base-ubuntu24.04
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -47,8 +56,8 @@ jobs:
           images: ${{ env.IMAGE }}
           flavor: |
             latest=false
-            suffix=-cpu
-          # sha-<commit>-cpu for pinning; master-cpu follows the branch
+            suffix=-${{ matrix.flavor }}
+          # sha-<commit>-<flavor> for pinning; master-<flavor> follows the branch
           tags: |
             type=sha,format=long
             type=ref,event=branch
@@ -66,18 +75,18 @@ jobs:
           context: .
           file: Dockerfile
           build-args: |
-            BASE_IMAGE=ubuntu:24.04
+            BASE_IMAGE=${{ matrix.base-image }}
           platforms: linux/amd64
           push: ${{ env.PUSH == 'true' }}
           tags: ${{ steps.meta.outputs.tags }}
           # replaces the Dockerfile's upstream `source` label, so GHCR links the package to this fork
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.flavor }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.flavor }}
       - name: Summary
         run: |
           {
-            echo "### ${{ env.PUSH == 'true' && 'Pushed' || 'Built (not pushed)' }}"
+            echo "### ${{ matrix.flavor }}: ${{ env.PUSH == 'true' && 'Pushed' || 'Built (not pushed)' }}"
             echo
             echo '```'
             echo "${{ steps.meta.outputs.tags }}"
