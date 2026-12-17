@@ -119,28 +119,30 @@ class BaseModelManager[T](ABC):
     def _load_fn(self, model_id: str) -> T:
         pass
 
-    def _handle_model_unloaded(self, model_id: str) -> None:
-        with self._lock:
-            if model_id in self.loaded_models:
-                del self.loaded_models[model_id]
+    def is_loaded(self, model_id: str) -> bool:
+        """Whether the model's weights are in memory (what `GET /api/ps` reports)."""
+        model = self.loaded_models.get(model_id)
+        return model is not None and model.model is not None
 
     def unload_model(self, model_id: str) -> None:
+        # One entry per model id is kept for the manager's lifetime; unloading frees only its
+        # weights. Deleting the entry instead let weights outlive their listing: an unload refused
+        # because the model is in use, or a request reloading an entry that had just expired,
+        # left a copy in memory that `/api/ps` didn't show and the next request loaded again.
         with self._lock:
             model = self.loaded_models.get(model_id)
-            if model is None:
-                raise KeyError(f"Model {model_id} not found")
-            del self.loaded_models[model_id]
+        if model is None or model.model is None:
+            raise KeyError(f"Model {model_id} not found")
+        # Outside the manager's lock: `unload` takes the model's own lock, which a request holds
+        # while it loads, so holding both here could block every other model behind that load.
         model.unload()
 
     def load_model(self, model_id: str) -> SelfDisposingModel[T]:
         with self._lock:
-            if model_id in self.loaded_models:
-                logger.debug(f"{model_id} model already loaded")
-                return self.loaded_models[model_id]
-            self.loaded_models[model_id] = SelfDisposingModel[T](
-                model_id,
-                load_fn=lambda: self._load_fn(model_id),
-                ttl=self.ttl,
-                model_unloaded_callback=self._handle_model_unloaded,
-            )
+            if model_id not in self.loaded_models:
+                self.loaded_models[model_id] = SelfDisposingModel[T](
+                    model_id,
+                    load_fn=lambda: self._load_fn(model_id),
+                    ttl=self.ttl,
+                )
             return self.loaded_models[model_id]

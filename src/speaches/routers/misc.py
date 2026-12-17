@@ -33,7 +33,7 @@ def health() -> JSONResponse:
 def get_running_models(executor_registry: ExecutorRegistryDependency) -> RunningModelsResponse:
     models = []
     for executor in executor_registry.all_executors():
-        models.extend(executor.model_manager.loaded_models.keys())
+        models.extend(m for m in executor.model_manager.loaded_models if executor.model_manager.is_loaded(m))
     return RunningModelsResponse(models=models)
 
 
@@ -50,7 +50,7 @@ def get_running_models(executor_registry: ExecutorRegistryDependency) -> Running
 def load_model_route(executor_registry: ExecutorRegistryDependency, model_id: ModelId) -> JSONResponse:
     # Check if model is already loaded
     for executor in executor_registry.all_executors():
-        if model_id in executor.model_manager.loaded_models:
+        if executor.model_manager.is_loaded(model_id):
             return JSONResponse(
                 status_code=409,
                 content={
@@ -81,7 +81,7 @@ def load_model_route(executor_registry: ExecutorRegistryDependency, model_id: Mo
 )
 def stop_running_model(executor_registry: ExecutorRegistryDependency, model_id: str) -> JSONResponse:
     for executor in executor_registry.all_executors():
-        if model_id in executor.model_manager.loaded_models:
+        if executor.model_manager.is_loaded(model_id):
             try:
                 executor.model_manager.unload_model(model_id)
                 return JSONResponse(
